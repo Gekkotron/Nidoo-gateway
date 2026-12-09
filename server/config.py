@@ -7,6 +7,10 @@ MAX_AGE_SECONDS = int(os.getenv("MAX_AGE_SECONDS", "60"))
 HOST = os.getenv("HOST", "0.0.0.0")
 PORT = int(os.getenv("PORT", "10000"))
 
+# Cap on an incoming request body: Flask answers 413 before reading more, so a
+# flood of large junk bodies never reaches the decrypt step.
+MAX_REQUEST_BYTES = int(os.getenv("MAX_REQUEST_BYTES", str(1024 * 1024)))
+
 # Cap on the upstream body returned by /gateway in raw mode ("raw": true).
 HTTP_MAX_RESPONSE_BYTES = int(os.getenv("HTTP_MAX_RESPONSE_BYTES", str(25 * 1024 * 1024)))
 

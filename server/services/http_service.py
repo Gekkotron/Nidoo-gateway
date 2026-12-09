@@ -2,6 +2,8 @@
 import base64
 import time
 import logging
+from urllib.parse import urljoin, urlparse
+
 import requests
 
 from .. import config
@@ -9,6 +11,26 @@ from ..crypto import CryptoManager
 from ..key_manager import Secret
 
 logger = logging.getLogger(__name__)
+
+
+class DestinationNotAllowed(Exception):
+    """A redirect pointed outside the secret's destination scope."""
+
+
+def _scope_redirects(secret: Secret):
+    """A response hook that refuses a redirect before its target is requested.
+
+    requests runs it on every response of the chain, before following the
+    next Location, so a permitted host cannot bounce a scoped key elsewhere.
+    """
+    def hook(resp, *args, **kwargs):
+        if resp.is_redirect:
+            target = urljoin(resp.url, resp.headers["location"])
+            if not secret.permits(config.HTTP_PORT, urlparse(target).hostname):
+                resp.close()
+                raise DestinationNotAllowed("destination not allowed for this secret")
+        return resp
+    return hook
 
 
 def _response_headers(resp) -> dict:
@@ -91,7 +113,8 @@ class HttpService:
             "url": url,
             "headers": headers,
             "timeout": timeout,
-            "allow_redirects": True  # Allow redirects by default
+            "allow_redirects": True,  # each hop re-checked against the scope
+            "hooks": {"response": _scope_redirects(secret)},
         }
         if raw:
             request_kwargs["stream"] = True

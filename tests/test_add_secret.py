@@ -48,10 +48,19 @@ def test_cli_combines_scope_and_dest(tmp_path, capsys):
     assert line.split(":")[0] in capsys.readouterr().out
 
 
-def test_cli_defaults_to_full_access(tmp_path):
+def test_cli_requires_a_scope(tmp_path):
     path = tmp_path / "keys.txt"
-    assert main(["--key-file", str(path)]) == 0
+    with pytest.raises(SystemExit) as exit_:
+        main(["--key-file", str(path)])
+    assert exit_.value.code == 2
+    assert not path.exists()
+
+
+def test_cli_full_access_must_be_asked_for(tmp_path, capsys):
+    path = tmp_path / "keys.txt"
+    assert main(["--scope", "*", "--key-file", str(path)]) == 0
     assert path.read_text().strip().endswith(":*")
+    assert "full access" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize("argv", [

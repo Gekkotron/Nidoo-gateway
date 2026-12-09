@@ -172,6 +172,10 @@ def _generate_and_save(key_file: str) -> Secret:
     print("Scope: * (full access to every port and destination)")
     print("=" * 80)
     print("Please update your client with this secret key.")
+    print("WARNING: this key reaches every address, the gateway host's localhost")
+    print("and your whole LAN included. Give clients a scoped key instead, e.g.")
+    print("  python -m server.add_secret --scope 80,1883 --dest 192.168.1.50")
+    print("then remove this line from the key file.")
     print("=" * 80)
 
     secret = Secret(key)

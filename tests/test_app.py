@@ -7,6 +7,7 @@ from unittest import mock
 
 import pytest
 
+from server.app import create_app
 from server.services import mqtt_sse_service
 
 
@@ -337,5 +338,46 @@ def test_upstream_response_is_not_tagged(client, full, now, monkeypatch):
     assert out["status"] == 403 and "source" not in out
 
 
-def test_health_reports_version(client):
-    assert client.get("/health").get_json()["version"] == "1.4.0"
+def test_health_does_not_reveal_version(client):
+    assert client.get("/health").get_json() == {"status": "ok"}
+
+
+# --- request size cap ------------------------------------------------------
+
+@pytest.fixture
+def small_client(secret_file, monkeypatch):
+    from server import config
+    monkeypatch.setattr(config, "SECRET_KEY_FILE", secret_file)
+    monkeypatch.setattr(config, "MAX_REQUEST_BYTES", 64)
+    return create_app().test_client()
+
+
+@pytest.mark.parametrize("path", ENDPOINTS)
+def test_oversized_body_is_413_before_decrypt(small_client, path):
+    with mock.patch("server.crypto.CryptoManager.decrypt") as decrypt:
+        assert small_client.post(path, data=b"A" * 65).status_code == 413
+    decrypt.assert_not_called()
+
+
+@pytest.mark.parametrize("path", ENDPOINTS)
+def test_body_at_the_cap_is_read(small_client, path):
+    assert small_client.post(path, data=b"A" * 64).status_code == 401  # read, no key matches
+
+
+def test_request_cap_defaults_to_one_mebibyte():
+    from server import config
+    assert config.MAX_REQUEST_BYTES == 1024 * 1024
+
+
+# --- redirects --------------------------------------------------------------
+
+def test_gateway_redirect_outside_scope_is_encrypted_403(client, http_only, now, monkeypatch):
+    from server.services import http_service
+    monkeypatch.setattr(
+        http_service.requests, "request",
+        mock.Mock(side_effect=http_service.DestinationNotAllowed("destination not allowed for this secret")),
+    )
+    r = client.post("/gateway", data=http_only.encrypt({"url": "http://10.0.0.7/x", "timestamp": now}))
+    out = http_only.decrypt(r.data)
+    assert out["status"] == 403 and out["source"] == "gateway"
+    assert _error(r, http_only) == "destination not allowed for this secret"

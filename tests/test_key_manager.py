@@ -73,3 +73,9 @@ def test_generates_wildcard_secret_when_missing(tmp_path):
     [secret] = load_or_generate_secrets(str(path))
     assert path.read_text().strip() == f"{secret.key.hex()}:*"
     assert secret.permits(1883, "anything")
+
+
+def test_generated_wildcard_secret_warns_to_scope_it(tmp_path, capsys):
+    load_or_generate_secrets(str(tmp_path / "secret_key.txt"))
+    out = capsys.readouterr().out
+    assert "WARNING" in out and "python -m server.add_secret --scope" in out

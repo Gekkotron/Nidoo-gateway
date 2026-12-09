@@ -26,6 +26,7 @@ def _encrypted_error(crypto: CryptoManager, secret: Secret, status: int, message
 def create_app() -> Flask:
     """Create and configure the Flask application."""
     app = Flask(__name__)
+    app.config["MAX_CONTENT_LENGTH"] = config.MAX_REQUEST_BYTES
 
     # Load all configured secrets (or auto-generate one wildcard secret).
     secrets = load_or_generate_secrets(config.SECRET_KEY_FILE)
@@ -36,13 +37,20 @@ def create_app() -> Flask:
     mqtt_service = MQTTService(crypto_manager)
     mqtt_sse_service = MQTTSSEService(crypto_manager)
 
+    @app.before_request
+    def read_body_within_cap():
+        # Read (and cache) the body here, outside the routes' broad excepts, so
+        # a body over MAX_REQUEST_BYTES ends as 413 before any decrypt.
+        request.get_data(cache=True)
+
     @app.route("/gateway", methods=["POST"])
     def gateway():
         return gateway_handler.handle_request()
 
     @app.route("/health", methods=["GET"])
     def health():
-        return {"status": "ok", "version": "1.4.0"}, 200
+        # No version: the endpoint is public behind a Funnel and needs no key.
+        return {"status": "ok"}, 200
 
     @app.route("/mqtt/publish", methods=["POST"])
     def mqtt_publish():
