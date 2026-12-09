@@ -68,7 +68,7 @@ def check_health_endpoint(gateway_url: str, timeout: float) -> tuple[bool, str]:
     if body.get("status") != "ok":
         return False, f"unexpected body: {body}"
 
-    return True, f"200 ok (version={body.get('version', '?')})"
+    return True, "200 ok"
 
 
 def check_encrypted_roundtrip(

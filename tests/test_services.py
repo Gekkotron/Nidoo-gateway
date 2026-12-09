@@ -294,3 +294,74 @@ def test_mqtt_unacknowledged_publish_is_reported(crypto, secret, fake_mqtt):
 
     assert out["status"] == 504
     assert json.loads(out["body"])["error"] == "Publish not acknowledged by broker"
+
+
+# --- redirects re-checked against the secret's scope (real local server) ----
+
+import http.server
+import threading
+
+
+@pytest.fixture
+def redirect_server():
+    """127.0.0.1 server: /in -> /ok on itself, /out -> 127.0.0.2 (outside a 127.0.0.1 scope)."""
+    hits = []
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            port = self.server.server_address[1]
+            if self.path == "/ok":
+                body = b'{"ok": true}'
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            target = {"/in": "/ok", "/out": f"http://127.0.0.2:{port}/ok", "/name": f"http://localhost:{port}/ok"}[self.path]
+            self.send_response(302)
+            self.send_header("Location", target)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}", hits
+    server.shutdown()
+    server.server_close()
+
+
+@pytest.fixture
+def local_only():
+    s = Secret(b"\x09" * 32)
+    s.add_rule(frozenset({80}), [__import__("ipaddress").ip_network("127.0.0.1/32")])
+    return s
+
+
+@pytest.mark.parametrize("raw", [False, True])
+def test_http_follows_a_redirect_inside_scope(redirect_server, local_only, raw):
+    base, hits = redirect_server
+    crypto = CryptoManager([local_only])
+    out = _open(crypto, HttpService(crypto).handle_request({"url": base + "/in", "method": "GET", "raw": raw}, local_only))
+    assert out["status"] == 200
+    assert hits == ["/in", "/ok"]
+
+
+@pytest.mark.parametrize("path", ["/out", "/name"])
+def test_http_refuses_a_redirect_outside_scope(redirect_server, local_only, path):
+    base, hits = redirect_server
+    crypto = CryptoManager([local_only])
+    with pytest.raises(http_service.DestinationNotAllowed):
+        HttpService(crypto).handle_request({"url": base + path, "method": "GET"}, local_only)
+    assert hits == [path]  # the redirect target was never requested
+
+
+def test_http_wildcard_secret_follows_any_redirect(redirect_server, secret):
+    base, hits = redirect_server
+    crypto = CryptoManager([secret])
+    out = _open(crypto, HttpService(crypto).handle_request({"url": base + "/name", "method": "GET"}, secret))
+    assert out["status"] == 200 and hits == ["/name", "/ok"]

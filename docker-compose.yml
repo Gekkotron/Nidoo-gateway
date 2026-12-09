@@ -14,6 +14,16 @@ services:
       - HOST=0.0.0.0
       - PORT=10000
     restart: unless-stopped
+    # Contain a flaw in the gateway: no privilege gain through setuid binaries,
+    # and no Linux capability but DAC_OVERRIDE (kept so root in the container
+    # can still write ./data after a host-side chown). Never add
+    # network_mode: host, privileged or a mount of the Docker socket.
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
     labels:
       - "com.geckostudio.mqtt-gateway.description=MQTT Encryption Gateway"
       - "com.geckostudio.mqtt-gateway.version=1.0.0"

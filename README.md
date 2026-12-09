@@ -89,10 +89,14 @@ Saved to: data/secret_key.txt
 Scope: * (full access to every port and destination)
 ================================================================================
 Please update your client with this secret key.
+WARNING: this key reaches every address, the gateway host's localhost
+and your whole LAN included. Give clients a scoped key instead, e.g.
+  python -m server.add_secret --scope 80,1883 --dest 192.168.1.50
+then remove this line from the key file.
 ================================================================================
 ```
 
-**Important**: Save this key securely and configure your clients with it.
+**Important**: Save this key securely. It is a bootstrap key: anyone who holds it can use the gateway as a proxy to every address it can reach, the gateway host's own `localhost` included. Give each client a key scoped to the ports and hosts it needs (see [Adding a new scoped secret](#adding-a-new-scoped-secret)) and delete the `*` line.
 
 #### Multiple secrets with per-endpoint scopes
 
@@ -175,7 +179,8 @@ without knowing which key the client holds).
 
 `python -m server.add_secret` generates a fresh random 256-bit key and
 appends it to the secret-key file. Use it to hand out keys per service
-without editing the file by hand:
+without editing the file by hand. `--scope` is required, so a full-access
+key is always asked for (`--scope '*'`), and the tool warns when it writes one:
 
 ```bash
 # HTTP-only key
@@ -213,6 +218,7 @@ The gateway reads these from real environment variables: `export` them, pass `-e
 | `MQTT_BROKER_HOST` | `192.168.1.91` | Default MQTT broker host, used when a request gives no `broker_host` |
 | `MQTT_BROKER_PORT` | `1883` | Default MQTT broker port |
 | `HTTP_MAX_RESPONSE_BYTES` | `26214400` (25 MiB) | Size cap for `/gateway` responses in raw mode (`"raw": true`) |
+| `MAX_REQUEST_BYTES` | `1048576` (1 MiB) | Size cap for an incoming request body; a larger one gets `413` before any decryption |
 
 ### Docker Volumes
 
@@ -746,13 +752,28 @@ The gateway validates timestamps to prevent replay attacks:
 - Each request's AES-GCM nonce is remembered for the length of the window, so an identical request replayed inside the window is rejected with `Request replayed`
 - Applies to all three encrypted endpoints: `/gateway`, `/mqtt/publish` and `/mqtt/subscribe`
 
+### Scopes and redirects
+
+A secret's scope is checked against the target of every request. `/gateway` follows upstream redirects, but checks each `Location` against the same scope before requesting it: a redirect outside the scope ends the request with an encrypted `403` (`destination not allowed for this secret`), and the target is never contacted.
+
+### Public exposure
+
+Behind Tailscale Funnel the gateway is reachable by anyone who finds its `*.ts.net` name:
+
+- `GET /health` answers without a key and reveals nothing but `ok`.
+- A request body over `MAX_REQUEST_BYTES` is refused with `413` before it is read in full or decrypted. A smaller one is tried against each configured key (AES-GCM, microseconds each) and refused with `401` if none matches.
+- Every Funnel request reaches the gateway from the local `tailscaled`, so the gateway cannot rate-limit by client address.
+- `docker-compose.yml` runs the container with `no-new-privileges` and without Linux capabilities (but `DAC_OVERRIDE`), on its own networks. Do not add `network_mode: host`, `privileged` or a Docker socket mount.
+
 ### Best Practices
 
 1. **Store the secret key securely**: Never commit it to version control
-2. **Use HTTPS**: Deploy with Tailscale Funnel or behind a reverse proxy with TLS
-3. **Rotate keys periodically**: Generate new keys and update clients
-4. **Monitor logs**: Watch for suspicious activity or repeated failed decryption attempts
-5. **Network isolation**: Run the gateway in a separate network segment if possible
+2. **Scope every client key**: Give each client only the ports and destination IPs it needs; keep no `*` key in production
+3. **Use HTTPS**: Deploy with Tailscale Funnel or behind a reverse proxy with TLS
+4. **Rotate keys periodically**: Generate new keys and update clients
+5. **Monitor logs**: Watch for suspicious activity or repeated failed decryption attempts
+6. **Network isolation**: Run the gateway in a separate network segment if possible
+7. **Lock down the tailnet**: Your own tailnet is a second way in that skips the gateway and reaches the host's other ports directly. Limit your devices to the ports they need with a Tailscale access policy, protect the Tailscale login with a passkey or security key, and turn on Tailnet Lock
 
 ## Project Structure
 
@@ -909,7 +930,7 @@ This endpoint establishes a persistent HTTP connection and streams MQTT messages
 
 Health check endpoint.
 
-- **Response**: `{"status": "ok", "version": "1.4.0"}`
+- **Response**: `{"status": "ok"}`. It needs no key, so it names no version: behind a Funnel anyone can call it.
 
 ## Dependencies
 

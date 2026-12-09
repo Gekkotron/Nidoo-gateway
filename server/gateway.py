@@ -8,7 +8,7 @@ from flask import request, Response
 from .crypto import CryptoManager, NoKeyMatched
 from .key_manager import Secret
 from .replay import ReplayGuard
-from .services.http_service import HttpService
+from .services.http_service import DestinationNotAllowed, HttpService
 from . import config
 
 
@@ -70,6 +70,8 @@ class GatewayHandler:
 
         try:
             response = self.http_service.handle_request(payload, secret)
+        except DestinationNotAllowed as e:
+            return self._encrypted_error_response(secret, 403, str(e))
         except Exception as e:
             return self._encrypted_error_response(secret, 500, str(e))
 

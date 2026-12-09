@@ -1,7 +1,7 @@
 """CLI: append a freshly generated random secret to the secret-key file.
 
 Usage:
-    python -m server.add_secret [--scope SCOPE] [--dest DEST]
+    python -m server.add_secret --scope SCOPE [--dest DEST]
                                 [--key-file PATH] [--comment TEXT]
 
 Examples:
@@ -85,9 +85,9 @@ def main(argv=None) -> int:
     )
     parser.add_argument(
         "--scope",
-        default="*",
-        help="Access scope: '*' for full access, or a comma-separated port list "
-             "(e.g. 80, 1883, or 80,1883). Defaults to '*'. May also include an "
+        required=True,
+        help="Access scope (required): a comma-separated port list (e.g. 80, "
+             "1883, or 80,1883), or '*' for full access. May also include an "
              "embedded destination filter: '80@192.168.1.50'.",
     )
     parser.add_argument(
@@ -124,6 +124,13 @@ def main(argv=None) -> int:
     print(f"File:       {args.key_file}")
     print("=" * 80)
     print("Configure your client with this key.")
+    ports, dests = _parse_scope(scope, lineno=0)
+    if ports is None and dests is None:
+        print(
+            "warning: full access: this key reaches every address, the gateway "
+            "host's localhost included. Prefer --scope PORTS --dest IPS.",
+            file=sys.stderr,
+        )
     return 0
 
 
